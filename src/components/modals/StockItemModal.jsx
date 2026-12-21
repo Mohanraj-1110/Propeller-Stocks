@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import Modal from "../common/Modal";
 import ImageWithFallback from "../common/ImageWithFallback";
 import { useInventory } from "../../context/InventoryContext";
@@ -101,6 +102,21 @@ function StockItemForm({ item, onClose, submitting, onSubmittingChange }) {
 
   return (
     <form id={FORM_ID} onSubmit={handleSubmit} className="space-y-4">
+      {!isEditing && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
+          <span>
+            Want to store a finished product made from other stock items?
+          </span>
+          <Link
+            to="/combinations"
+            onClick={onClose}
+            className="font-semibold text-indigo-700 underline underline-offset-2 hover:text-indigo-800"
+          >
+            Go to Product Combinations →
+          </Link>
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
         <ImageWithFallback
           src={form.imageUrl}

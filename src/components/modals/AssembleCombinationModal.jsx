@@ -17,7 +17,7 @@ function AssembleDialogInner({ combination, onClose }) {
   const { showToast } = useToast();
 
   const [unitsCount, setUnitsCount] = useState("1");
-  const [transactionType, setTransactionType] = useState("USED");
+  const [productionMode, setProductionMode] = useState("STORE");
   const [transactionDate, setTransactionDate] = useState(() => toLocalDateTimeInputValue());
   const [notes, setNotes] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -74,6 +74,9 @@ function AssembleDialogInner({ combination, onClose }) {
   const hasShortage =
     numericUnits <= 0 || componentCheckList.some((c) => !c.exists || c.remaining < 0);
 
+  const addToReadyStock = productionMode === "STORE";
+  const transactionType = addToReadyStock ? "USED" : "OUT";
+
   const handleConfirmExecute = async () => {
     setSubmitting(true);
     try {
@@ -81,21 +84,24 @@ function AssembleDialogInner({ combination, onClose }) {
         combination,
         unitsCount: numericUnits,
         transactionType,
+        addToReadyStock,
         transactionDate,
         notes,
         user,
       });
       showToast({
         type: "success",
-        title: `${combination.name} Processed`,
-        message: `Deducted component stock for ${formatNumber(numericUnits)} × ${combination.name}.`,
+        title: `${combination.name} Produced`,
+        message: addToReadyStock
+          ? `Deducted used components and added +${formatNumber(numericUnits)} to Ready Stock.`
+          : `Deducted used components and dispatched ${formatNumber(numericUnits)} × ${combination.name}.`,
       });
       setConfirmOpen(false);
       onClose();
     } catch (err) {
       showToast({
         type: "error",
-        title: "Assembly Blocked",
+        title: "Production Blocked",
         message: err.message || "Insufficient stock or transaction failed.",
       });
     } finally {
@@ -108,8 +114,10 @@ function AssembleDialogInner({ combination, onClose }) {
       <Modal
         isOpen
         onClose={submitting ? undefined : onClose}
-        title={`Assemble / Use: ${combination.name}`}
-        subtitle={`Max currently buildable: ${formatNumber(maxBuildable)} units`}
+        title={`Produce / Assemble: ${combination.name}`}
+        subtitle={`Buildable from components: ${formatNumber(maxBuildable)} units · Ready stock: ${formatNumber(
+          combination.producedStock || 0
+        )}`}
         size="lg"
         footer={
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
@@ -128,7 +136,7 @@ function AssembleDialogInner({ combination, onClose }) {
               className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-10 sm:w-auto"
             >
               <Layers className="h-4 w-4" />
-              Proceed to Confirm Deduction
+              Proceed to Confirm Production
             </button>
           </div>
         }
@@ -141,7 +149,7 @@ function AssembleDialogInner({ combination, onClose }) {
               showToast({
                 type: "error",
                 title: "Insufficient Component Stock",
-                message: "Cannot proceed while one or more components lack sufficient stock.",
+                message: "Cannot proceed while one or more used products lack sufficient stock.",
               });
               return;
             }
@@ -152,7 +160,7 @@ function AssembleDialogInner({ combination, onClose }) {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Quantity of {combination.name} *
+                Units to Produce *
               </label>
               <input
                 type="number"
@@ -168,15 +176,15 @@ function AssembleDialogInner({ combination, onClose }) {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Transaction Classification
+                After Production
               </label>
               <select
-                value={transactionType}
-                onChange={(e) => setTransactionType(e.target.value)}
+                value={productionMode}
+                onChange={(e) => setProductionMode(e.target.value)}
                 className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
               >
-                <option value="USED">USED — Assembled / Internal Use</option>
-                <option value="OUT">OUT — Sold / Dispatched Kit</option>
+                <option value="STORE">Store in Ready Product Stock (USED)</option>
+                <option value="DISPATCH">Dispatch / Sell Immediately (OUT)</option>
               </select>
             </div>
 
@@ -200,9 +208,9 @@ function AssembleDialogInner({ combination, onClose }) {
               <div>
                 <p className="font-semibold">Insufficient Stock Warning</p>
                 <p className="mt-0.5">
-                  One or more components do not have enough stock to assemble{" "}
+                  One or more used products do not have enough stock to produce{" "}
                   {formatNumber(numericUnits)} × {combination.name}. Reduce the quantity to{" "}
-                  <strong>{formatNumber(maxBuildable)}</strong> or restock missing components first.
+                  <strong>{formatNumber(maxBuildable)}</strong> or restock missing items first.
                 </p>
               </div>
             </div>
@@ -210,10 +218,9 @@ function AssembleDialogInner({ combination, onClose }) {
 
           <div className="overflow-hidden rounded-xl border border-slate-200">
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700">
-              Automatic Component Stock Deduction Preview
+              Used Products Deduction Preview
             </div>
 
-            {/* Mobile deduction cards (< sm) */}
             <div className="divide-y divide-slate-100 bg-white sm:hidden">
               {componentCheckList.map((row) => (
                 <div key={row.stockItemId} className="space-y-2 p-3">
@@ -271,12 +278,11 @@ function AssembleDialogInner({ combination, onClose }) {
               ))}
             </div>
 
-            {/* Desktop table (sm+) */}
             <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 bg-white text-slate-500">
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Component</th>
+                    <th className="px-4 py-2.5 font-semibold">Used Product</th>
                     <th className="px-3 py-2.5 text-right font-semibold">Per Unit</th>
                     <th className="px-3 py-2.5 text-right font-semibold">Total Deducted</th>
                     <th className="px-3 py-2.5 text-right font-semibold">Available</th>
@@ -357,10 +363,16 @@ function AssembleDialogInner({ combination, onClose }) {
         onConfirm={handleConfirmExecute}
         loading={submitting}
         variant="warning"
-        title={`Confirm ${combination.name} Assembly`}
-        message={`This will atomically deduct all required component stock for ${formatNumber(
-          numericUnits
-        )} × ${combination.name} and record ${componentCheckList.length} stock transactions.`}
+        title={`Confirm ${combination.name} Production`}
+        message={
+          addToReadyStock
+            ? `This will deduct all used components for ${formatNumber(numericUnits)} × ${
+                combination.name
+              } and add +${formatNumber(numericUnits)} to Ready Product Stock.`
+            : `This will deduct all used components for ${formatNumber(numericUnits)} × ${
+                combination.name
+              } and mark them as dispatched.`
+        }
         details={
           <ul className="space-y-1">
             {componentCheckList.map((c) => (

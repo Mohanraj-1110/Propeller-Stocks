@@ -16,7 +16,11 @@ function CombinationDialogInner({ combination, onClose }) {
   const { showToast } = useToast();
 
   const [name, setName] = useState(() => combination?.name || "");
-  const [category, setCategory] = useState(() => combination?.category || "Core Product");
+  const [sku, setSku] = useState(() => combination?.sku || "");
+  const [category, setCategory] = useState(() => combination?.category || "Finished Product");
+  const [producedStock, setProducedStock] = useState(() =>
+    String(combination?.producedStock ?? 0)
+  );
   const [imageUrl, setImageUrl] = useState(() => combination?.imageUrl || "");
   const [description, setDescription] = useState(() => combination?.description || "");
   const [components, setComponents] = useState(() => {
@@ -53,7 +57,7 @@ function CombinationDialogInner({ combination, onClose }) {
       showToast({
         type: "warning",
         title: "No Stock Items Available",
-        message: "Please add stock items first in Stock Management.",
+        message: "Please add raw materials / stock items first in Stock Management.",
       });
       return;
     }
@@ -101,14 +105,14 @@ function CombinationDialogInner({ combination, onClose }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim()) {
-      showToast({ type: "warning", title: "Name Required", message: "Enter combination name." });
+      showToast({ type: "warning", title: "Name Required", message: "Enter product name." });
       return;
     }
     if (components.length === 0) {
       showToast({
         type: "warning",
         title: "Components Required",
-        message: "Add at least one stock component to this product combination.",
+        message: "Add at least one stock item used to produce this product.",
       });
       return;
     }
@@ -117,7 +121,9 @@ function CombinationDialogInner({ combination, onClose }) {
     try {
       const payload = {
         name,
+        sku,
         category,
+        producedStock,
         imageUrl,
         description,
         components,
@@ -126,15 +132,15 @@ function CombinationDialogInner({ combination, onClose }) {
         await updateCombination(combination.id, payload);
         showToast({
           type: "success",
-          title: "Combination Updated",
-          message: `${name.trim()} bill of materials updated.`,
+          title: "Product Updated",
+          message: `${name.trim()} recipe and details updated.`,
         });
       } else {
         await createCombination(payload, user);
         showToast({
           type: "success",
-          title: "Combination Created",
-          message: `${name.trim()} has been created and linked to stock.`,
+          title: "Product Created",
+          message: `${name.trim()} has been stored and linked to your component stock.`,
         });
       }
       onClose();
@@ -142,7 +148,7 @@ function CombinationDialogInner({ combination, onClose }) {
       showToast({
         type: "error",
         title: "Save Failed",
-        message: err.message || "Could not save product combination.",
+        message: err.message || "Could not save product.",
       });
     } finally {
       setSubmitting(false);
@@ -153,8 +159,8 @@ function CombinationDialogInner({ combination, onClose }) {
     <Modal
       isOpen
       onClose={submitting ? undefined : onClose}
-      title={isEditing ? `Edit Combination: ${combination?.name}` : "Create Product Combination"}
-      subtitle="Link individual stock components and define exact quantities required per unit"
+      title={isEditing ? `Edit Product: ${combination?.name}` : "Store New Product & Recipe"}
+      subtitle="Define a product and all stock items/components used to produce 1 unit"
       size="xl"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
@@ -175,25 +181,38 @@ function CombinationDialogInner({ combination, onClose }) {
             {submitting
               ? "Saving..."
               : isEditing
-              ? "Update Combination"
-              : "Create Combination"}
+              ? "Update Product"
+              : "Save Product & Recipe"}
           </button>
         </div>
       }
     >
       <form id={FORM_ID} onSubmit={handleSubmit} className="space-y-5">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Combination Name *
+              Product Name *
             </label>
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Automater or Motor Mater"
+              placeholder="e.g., Automater, Motor Mater, MDF Panel Box"
               className="min-h-11 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Product Code / SKU
+            </label>
+            <input
+              type="text"
+              value={sku}
+              onChange={(e) => setSku(e.target.value)}
+              placeholder="e.g., PROD-ATM-01"
+              className="min-h-11 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
             />
           </div>
 
@@ -203,29 +222,52 @@ function CombinationDialogInner({ combination, onClose }) {
               type="text"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              placeholder="Core Product"
+              placeholder="Finished Product"
               className="min-h-11 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
             />
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:items-center sm:gap-4">
-          <ImageWithFallback
-            src={imageUrl}
-            alt={name || "Combination"}
-            className="h-16 w-16 rounded-xl"
-          />
-          <div className="min-w-0 flex-1">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2 sm:flex-row sm:items-center sm:gap-4">
+            <ImageWithFallback
+              src={imageUrl}
+              alt={name || "Product"}
+              className="h-16 w-16 rounded-xl"
+            />
+            <div className="min-w-0 flex-1">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Product Image URL (Optional)
+              </label>
+              <input
+                type="url"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="https://example.com/product.png"
+                className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Combination Image URL (Optional)
+              {isEditing ? "Ready Units in Stock" : "Initial Ready Stock"}
             </label>
             <input
-              type="url"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              placeholder="https://example.com/automater.png"
-              className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              step="1"
+              disabled={isEditing}
+              value={producedStock}
+              onChange={(e) => setProducedStock(e.target.value)}
+              className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold focus:border-indigo-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 sm:min-h-10"
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              {isEditing
+                ? "Use Produce or Dispatch buttons to update ready stock."
+                : "Already assembled units on shelf (optional)."}
+            </p>
           </div>
         </div>
 
@@ -235,7 +277,7 @@ function CombinationDialogInner({ combination, onClose }) {
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Describe this assembled product and its usage..."
+            placeholder="Describe this product and how it is produced..."
             className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
           />
         </div>
@@ -244,10 +286,10 @@ function CombinationDialogInner({ combination, onClose }) {
           <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Required Components (Per 1 Complete Unit)
+                Used Products / Materials Required (Per 1 Unit Produced)
               </h3>
               <p className="text-xs text-slate-500">
-                Each component maps directly to an item in Stock Management.
+                Select every stock item consumed to produce 1 unit of this product.
               </p>
             </div>
             <button
@@ -256,7 +298,7 @@ function CombinationDialogInner({ combination, onClose }) {
               className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 sm:min-h-9"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add Component
+              Add Used Product
             </button>
           </div>
 
@@ -274,7 +316,7 @@ function CombinationDialogInner({ combination, onClose }) {
                   />
                   <div className="min-w-0 flex-1">
                     <label className="mb-1 block text-[11px] font-semibold text-slate-500 uppercase">
-                      Stock Component
+                      Used Stock Item
                     </label>
                     <select
                       required
@@ -282,7 +324,7 @@ function CombinationDialogInner({ combination, onClose }) {
                       onChange={(e) => handleSelectStockItem(index, e.target.value)}
                       className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs focus:border-indigo-500 focus:outline-none md:min-h-9"
                     >
-                      <option value="">— Select Component —</option>
+                      <option value="">— Select Item —</option>
                       {stockItems.map((item) => (
                         <option key={item.id} value={item.id}>
                           {item.name} ({item.sku}) — {item.currentStock} {item.unit}
@@ -294,7 +336,7 @@ function CombinationDialogInner({ combination, onClose }) {
 
                 <div className="md:col-span-2">
                   <label className="mb-1 block text-[11px] font-semibold text-slate-500 uppercase">
-                    Qty / Unit
+                    Qty Used / Unit
                   </label>
                   <input
                     type="number"
@@ -331,7 +373,7 @@ function CombinationDialogInner({ combination, onClose }) {
                     title="Remove component"
                   >
                     <Trash2 className="h-4 w-4" />
-                    <span className="md:hidden">Remove Component</span>
+                    <span className="md:hidden">Remove Item</span>
                   </button>
                 </div>
               </div>

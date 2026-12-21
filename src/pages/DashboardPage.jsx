@@ -9,6 +9,7 @@ import {
   Plus,
   Sparkles,
   ArrowRight,
+  Layers,
 } from "lucide-react";
 import { useInventory } from "../context/InventoryContext";
 import { useAuth } from "../context/AuthContext";
@@ -165,11 +166,18 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => setItemModalOpen(true)}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 min-[380px]:col-span-2 sm:col-span-1 sm:min-h-9"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 sm:min-h-9"
           >
             <Plus className="h-4 w-4 shrink-0" />
-            <span>Add Product</span>
+            <span>Add Stock Item</span>
           </button>
+          <Link
+            to="/combinations"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 sm:min-h-9"
+          >
+            <Layers className="h-4 w-4 shrink-0" />
+            <span>Products & Recipes</span>
+          </Link>
         </div>
       </div>
 

@@ -406,18 +406,21 @@ export async function createCombination(data, user) {
   });
 
   const comboRef = doc(collection(db, "productCombinations"));
+  const initialProduced = Math.max(0, Number(data.producedStock || 0));
   await withFirestoreWriteTimeout(
     setDoc(comboRef, {
       name: data.name.trim(),
-      category: (data.category || "Assembly").trim(),
+      sku: (data.sku || "").trim().toUpperCase(),
+      category: (data.category || "Finished Product").trim(),
       imageUrl: (data.imageUrl || "").trim(),
       description: (data.description || "").trim(),
+      producedStock: Number.isNaN(initialProduced) ? 0 : initialProduced,
       components: normalizedComponents,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       createdBy: user?.uid || "",
     }),
-    "Creating combination"
+    "Creating product"
   );
 
   return comboRef.id;
@@ -449,13 +452,14 @@ export async function updateCombination(comboId, data) {
   await withFirestoreWriteTimeout(
     updateDoc(doc(db, "productCombinations", comboId), {
       name: data.name.trim(),
-      category: (data.category || "Assembly").trim(),
+      sku: (data.sku || "").trim().toUpperCase(),
+      category: (data.category || "Finished Product").trim(),
       imageUrl: (data.imageUrl || "").trim(),
       description: (data.description || "").trim(),
       components: normalizedComponents,
       updatedAt: serverTimestamp(),
     }),
-    "Updating combination"
+    "Updating product"
   );
 }
 
@@ -475,6 +479,7 @@ export async function assembleCombination({
   combination,
   unitsCount,
   transactionType = "USED",
+  addToReadyStock = true,
   transactionDate,
   notes,
   user,
@@ -488,7 +493,7 @@ export async function assembleCombination({
     throw new Error("Invalid transaction type for assembly.");
   }
   if (!combination.components?.length) {
-    throw new Error("This combination has no components configured.");
+    throw new Error("This product has no components configured.");
   }
 
   // Aggregate required quantities per unique stockItemId
@@ -512,7 +517,7 @@ export async function assembleCombination({
 
   const demands = Array.from(demandByItemId.values());
   if (demands.length === 0) {
-    throw new Error("No valid component quantities found for this combination.");
+    throw new Error("No valid component quantities found for this product.");
   }
 
   const parsedDate = toJsDate(transactionDate) || new Date();
@@ -520,14 +525,21 @@ export async function assembleCombination({
 
   await withFirestoreWriteTimeout(
     runTransaction(db, async (tx) => {
-      // 1. Read all component stock docs first
-      const refsAndSnaps = await Promise.all(
-        demands.map(async (d) => {
+      const comboRef = doc(db, "productCombinations", combination.id);
+
+      // 1. Read combination + all component stock docs first
+      const [comboSnap, ...refsAndSnaps] = await Promise.all([
+        tx.get(comboRef),
+        ...demands.map(async (d) => {
           const ref = doc(db, "stockItems", d.stockItemId);
           const snap = await tx.get(ref);
           return { demand: d, ref, snap };
-        })
-      );
+        }),
+      ]);
+
+      if (!comboSnap.exists()) {
+        throw new Error("This product no longer exists.");
+      }
 
       // 2. Verify existence and sufficient stock for every component
       const shortages = [];
@@ -556,10 +568,10 @@ export async function assembleCombination({
       }
 
       if (shortages.length > 0) {
-        throw new Error(`Insufficient stock to build ${units} × ${combination.name}: ${shortages.join("; ")}`);
+        throw new Error(`Insufficient stock to produce ${units} × ${combination.name}: ${shortages.join("; ")}`);
       }
 
-      // 3. Apply all stock deductions and record linked transactions atomically
+      // 3. Apply all component stock deductions and record linked transactions atomically
       for (const entry of preparedUpdates) {
         tx.update(entry.ref, {
           currentStock: entry.updatedStock,
@@ -588,17 +600,93 @@ export async function assembleCombination({
           unitsAssembled: units,
           reason:
             (notes || "").trim() ||
-            `Assembled ${units} × ${combination.name} (${entry.demand.quantityPerUnit} per unit)`,
+            `Produced ${units} × ${combination.name} (${entry.demand.quantityPerUnit} per unit)`,
           transactionDate: Timestamp.fromDate(parsedDate),
           createdAt: serverTimestamp(),
           ...buildActorFields(user),
         });
       }
+
+      // 4. Increment ready finished product stock when storing produced units
+      if (addToReadyStock) {
+        const currentProduced = Number(comboSnap.data()?.producedStock || 0);
+        tx.update(comboRef, {
+          producedStock: currentProduced + units,
+          updatedAt: serverTimestamp(),
+        });
+      }
     }),
-    "Product assembly"
+    "Product production"
   );
 
   return assemblyBatchId;
+}
+
+export async function dispatchFinishedProduct({
+  combination,
+  unitsCount,
+  transactionDate,
+  notes,
+  user,
+}) {
+  const units = Number(unitsCount);
+  if (!combination?.id) throw new Error("Invalid product.");
+  if (Number.isNaN(units) || units <= 0) {
+    throw new Error("Dispatch quantity must be greater than 0.");
+  }
+
+  const parsedDate = toJsDate(transactionDate) || new Date();
+
+  await withFirestoreWriteTimeout(
+    runTransaction(db, async (tx) => {
+      const comboRef = doc(db, "productCombinations", combination.id);
+      const comboSnap = await tx.get(comboRef);
+      if (!comboSnap.exists()) {
+        throw new Error("Selected product no longer exists.");
+      }
+
+      const data = comboSnap.data();
+      const previousProduced = Number(data.producedStock || 0);
+      if (previousProduced < units) {
+        throw new Error(
+          `Insufficient ready stock for ${data.name}. Available: ${previousProduced}, requested: ${units}.`
+        );
+      }
+
+      const updatedProduced = previousProduced - units;
+      tx.update(comboRef, {
+        producedStock: updatedProduced,
+        updatedAt: serverTimestamp(),
+      });
+
+      const txRef = doc(collection(db, "stockTransactions"));
+      tx.set(txRef, {
+        txCode: generateTxCode("OUT"),
+        stockItemId: "",
+        isFinishedProductDispatch: true,
+        productName: `${data.name} (Finished Product)`,
+        productSku: data.sku || "FINISHED",
+        unit: "Units",
+        type: "OUT",
+        quantity: units,
+        previousStock: previousProduced,
+        updatedStock: updatedProduced,
+        unitPrice: 0,
+        totalAmount: 0,
+        sellerId: "",
+        sellerName: "",
+        sellerCompany: "",
+        relatedCombinationId: combination.id,
+        relatedCombinationName: data.name,
+        unitsAssembled: units,
+        reason: (notes || "").trim() || `Dispatched ${units} × ${data.name} from ready stock`,
+        transactionDate: Timestamp.fromDate(parsedDate),
+        createdAt: serverTimestamp(),
+        ...buildActorFields(user),
+      });
+    }),
+    "Dispatching finished product"
+  );
 }
 
 // ==========================================

@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Search,
+  Truck,
+  PackageCheck,
 } from "lucide-react";
 import { useInventory } from "../context/InventoryContext";
 import { useAuth } from "../context/AuthContext";
@@ -18,6 +20,7 @@ import ImageWithFallback from "../components/common/ImageWithFallback";
 import ConfirmDialog from "../components/common/ConfirmDialog";
 import CombinationModal from "../components/modals/CombinationModal";
 import AssembleCombinationModal from "../components/modals/AssembleCombinationModal";
+import DispatchProductModal from "../components/modals/DispatchProductModal";
 import { deleteCombination } from "../services/inventoryService";
 import { formatNumber } from "../utils/formatters";
 
@@ -29,6 +32,7 @@ export default function ProductCombinationsPage() {
   const [search, setSearch] = useState("");
   const [comboModal, setComboModal] = useState({ open: false, combination: null });
   const [assembleTarget, setAssembleTarget] = useState(null);
+  const [dispatchTarget, setDispatchTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -40,6 +44,7 @@ export default function ProductCombinationsPage() {
         if (!q) return true;
         return (
           c.name?.toLowerCase().includes(q) ||
+          c.sku?.toLowerCase().includes(q) ||
           c.category?.toLowerCase().includes(q) ||
           c.components?.some((comp) => comp.componentName?.toLowerCase().includes(q))
         );
@@ -76,6 +81,7 @@ export default function ProductCombinationsPage() {
 
         return {
           ...combo,
+          producedStock: Number(combo.producedStock || 0),
           resolvedComponents,
           maxBuildable,
         };
@@ -89,7 +95,7 @@ export default function ProductCombinationsPage() {
       await deleteCombination(deleteTarget.id);
       showToast({
         type: "success",
-        title: "Combination Deleted",
+        title: "Product Deleted",
         message: `${deleteTarget.name} has been removed.`,
       });
       setDeleteTarget(null);
@@ -97,7 +103,7 @@ export default function ProductCombinationsPage() {
       showToast({
         type: "error",
         title: "Delete Failed",
-        message: err.message || "Could not delete combination.",
+        message: err.message || "Could not delete product.",
       });
     } finally {
       setDeleting(false);
@@ -105,7 +111,7 @@ export default function ProductCombinationsPage() {
   };
 
   if (loading) {
-    return <LoadingSpinner label="Loading product combinations..." />;
+    return <LoadingSpinner label="Loading products & recipes..." />;
   }
 
   return (
@@ -115,11 +121,11 @@ export default function ProductCombinationsPage() {
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900 sm:text-lg">
-              Product Combinations (Automater & Motor Mater)
+              Products & Combinations (Finished Goods)
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Assembling or using any product combination automatically deducts all linked
-              component quantities from Stock Management in a single atomic transaction.
+              Store finished products (like Automater & Motor Mater), link every stock item used to
+              produce 1 unit, and track Ready Stock automatically when producing or dispatching.
             </p>
           </div>
           <button
@@ -129,7 +135,7 @@ export default function ProductCombinationsPage() {
             className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50 sm:min-h-9 sm:w-auto"
           >
             <Plus className="h-4 w-4" />
-            <span>New Combination</span>
+            <span>Store New Product</span>
           </button>
         </div>
 
@@ -139,7 +145,7 @@ export default function ProductCombinationsPage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search combinations or component names..."
+            placeholder="Search products, SKU, or used component names..."
             className="min-h-11 w-full rounded-xl border border-slate-200 py-2 pr-3 pl-9 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none sm:min-h-10"
           />
         </div>
@@ -149,11 +155,11 @@ export default function ProductCombinationsPage() {
       {enrichedCombinations.length === 0 ? (
         <EmptyState
           icon={Layers}
-          title="No product combinations found"
+          title="No products stored yet"
           description={
             stockItems.length === 0
-              ? "Add stock components in Stock Management first, or initialize starter inventory from the Dashboard."
-              : "Create product combinations like Automater and Motor Mater to link components with live stock."
+              ? "First add your raw materials / components (like MDF Sheet, Screws, Nuts) in Stock Management, then store finished products here."
+              : "Store your finished products (e.g., Automater, Motor Mater) and link the stock items used to produce each unit."
           }
           action={
             stockItems.length > 0 ? (
@@ -163,7 +169,7 @@ export default function ProductCombinationsPage() {
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
               >
                 <Plus className="h-4 w-4" />
-                Create Product Combination
+                Store First Product
               </button>
             ) : null
           }
@@ -172,6 +178,8 @@ export default function ProductCombinationsPage() {
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2 xl:gap-6">
           {enrichedCombinations.map((combo) => {
             const canBuild = combo.maxBuildable > 0;
+            const hasReadyStock = combo.producedStock > 0;
+
             return (
               <div
                 key={combo.id}
@@ -189,12 +197,17 @@ export default function ProductCombinationsPage() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-base font-bold text-slate-900">{combo.name}</h3>
-                        <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                          {combo.category || "Assembly"}
+                        {combo.sku && (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                            {combo.sku}
+                          </span>
+                        )}
+                        <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                          {combo.category || "Finished Product"}
                         </span>
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                        {combo.description || "Bill of materials linked to live stock."}
+                        {combo.description || "Finished product linked to raw stock components."}
                       </p>
                     </div>
                   </div>
@@ -204,7 +217,7 @@ export default function ProductCombinationsPage() {
                       type="button"
                       onClick={() => setComboModal({ open: true, combination: combo })}
                       className="flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-50 sm:min-h-8 sm:min-w-8"
-                      title="Edit combination"
+                      title="Edit product & recipe"
                       aria-label={`Edit ${combo.name}`}
                     >
                       <Pencil className="h-4 w-4" />
@@ -214,7 +227,7 @@ export default function ProductCombinationsPage() {
                         type="button"
                         onClick={() => setDeleteTarget(combo)}
                         className="flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-slate-200 text-rose-600 transition hover:bg-rose-50 sm:min-h-8 sm:min-w-8"
-                        title="Delete combination"
+                        title="Delete product"
                         aria-label={`Delete ${combo.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -223,35 +236,61 @@ export default function ProductCombinationsPage() {
                   </div>
                 </div>
 
-                {/* Live Capacity Banner + Primary Assemble Button */}
-                <div
-                  className={`flex flex-col justify-between gap-3 px-4 py-3 text-xs sm:flex-row sm:items-center sm:px-5 ${
-                    canBuild
-                      ? "bg-emerald-50/70 text-emerald-900"
-                      : "bg-rose-50/80 text-rose-900"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-semibold">
+                {/* Ready Stock + Buildable Capacity Strip */}
+                <div className="grid grid-cols-2 gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-3 text-xs sm:px-5">
+                  <div className="flex items-center gap-2">
+                    <PackageCheck className="h-4 w-4 shrink-0 text-indigo-600" />
+                    <div>
+                      <p className="text-[10px] font-semibold text-slate-500 uppercase">
+                        Ready Stock
+                      </p>
+                      <p className="text-sm font-bold text-slate-900">
+                        {formatNumber(combo.producedStock)} units
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 text-right">
+                    <div>
+                      <p className="text-[10px] font-semibold text-slate-500 uppercase">
+                        Can Produce
+                      </p>
+                      <p
+                        className={`text-sm font-bold ${
+                          canBuild ? "text-emerald-700" : "text-rose-600"
+                        }`}
+                      >
+                        {formatNumber(combo.maxBuildable)} units
+                      </p>
+                    </div>
                     {canBuild ? (
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                     ) : (
                       <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
                     )}
-                    <span>
-                      Buildable Capacity:{" "}
-                      <strong className="text-sm">{formatNumber(combo.maxBuildable)}</strong>{" "}
-                      {combo.maxBuildable === 1 ? "unit" : "units"} available
-                    </span>
                   </div>
+                </div>
 
+                {/* Primary Actions */}
+                <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                   <button
                     type="button"
                     disabled={!canBuild}
                     onClick={() => setAssembleTarget(combo)}
-                    className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300 sm:min-h-9 sm:w-auto"
+                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300 sm:min-h-9"
                   >
                     <Hammer className="h-4 w-4" />
-                    <span>Assemble / Use {combo.name}</span>
+                    <span>Produce / Assemble</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!hasReadyStock}
+                    onClick={() => setDispatchTarget(combo)}
+                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-9"
+                  >
+                    <Truck className="h-4 w-4 text-rose-600" />
+                    <span>Dispatch Ready ({formatNumber(combo.producedStock)})</span>
                   </button>
                 </div>
 
@@ -294,7 +333,7 @@ export default function ProductCombinationsPage() {
                         </div>
                         <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px]">
                           <div>
-                            <span className="text-slate-500">Required / Unit: </span>
+                            <span className="text-slate-500">Used / Unit: </span>
                             <strong className="text-slate-900">
                               {formatNumber(comp.quantityRequired)} {comp.liveUnit}
                             </strong>
@@ -318,8 +357,8 @@ export default function ProductCombinationsPage() {
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-slate-100 bg-slate-50/70 text-slate-500">
                       <tr>
-                        <th className="px-5 py-2.5 font-semibold">Component</th>
-                        <th className="px-3 py-2.5 text-right font-semibold">Required / Unit</th>
+                        <th className="px-5 py-2.5 font-semibold">Used Product</th>
+                        <th className="px-3 py-2.5 text-right font-semibold">Used / Unit</th>
                         <th className="px-3 py-2.5 text-right font-semibold">In Stock</th>
                         <th className="px-5 py-2.5 text-right font-semibold">Max Units</th>
                       </tr>
@@ -392,15 +431,21 @@ export default function ProductCombinationsPage() {
         combination={assembleTarget}
       />
 
+      <DispatchProductModal
+        isOpen={Boolean(dispatchTarget)}
+        onClose={() => setDispatchTarget(null)}
+        combination={dispatchTarget}
+      />
+
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         loading={deleting}
         variant="danger"
-        title="Delete Product Combination"
-        message={`Delete "${deleteTarget?.name}"? Individual stock items and historical transactions will remain untouched.`}
-        confirmLabel="Delete Combination"
+        title="Delete Stored Product"
+        message={`Delete "${deleteTarget?.name}"? Individual raw stock items and historical transactions will remain untouched.`}
+        confirmLabel="Delete Product"
       />
     </div>
   );
