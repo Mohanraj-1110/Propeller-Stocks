@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { firebaseInitError } from "./firebase";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
 import { InventoryProvider } from "./context/InventoryContext";
@@ -15,6 +16,19 @@ import SettingsPage from "./pages/SettingsPage";
 
 function ProtectedRoutes() {
   const { user, loading } = useAuth();
+
+  if (firebaseInitError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+        <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm">
+          <h1 className="text-base font-bold text-slate-900">Firebase Configuration Error</h1>
+          <p className="mt-2 text-xs text-slate-600">
+            {firebaseInitError.message || "Check VITE_FIREBASE_* environment variables."}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return <LoadingSpinner fullScreen label="Connecting to Propeller Stocks..." />;

@@ -23,7 +23,11 @@ export function InventoryProvider({ children }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !db) return;
+
+    const safetyTimer = setTimeout(() => {
+      setLoading(false);
+    }, 8000);
 
     const readyFlags = {
       items: false,
@@ -34,11 +38,13 @@ export function InventoryProvider({ children }) {
 
     const checkAllReady = () => {
       if (readyFlags.items && readyFlags.combos && readyFlags.sellers && readyFlags.tx) {
+        clearTimeout(safetyTimer);
         setLoading(false);
       }
     };
 
     const handleSnapshotError = (err) => {
+      clearTimeout(safetyTimer);
       setError(err?.message || "Failed to sync Firestore data. Check your permissions or network.");
       setLoading(false);
     };
@@ -104,6 +110,7 @@ export function InventoryProvider({ children }) {
     );
 
     return () => {
+      clearTimeout(safetyTimer);
       unsubItems();
       unsubCombos();
       unsubSellers();

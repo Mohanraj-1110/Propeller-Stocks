@@ -16,79 +16,97 @@ import {
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
-import { auth, db } from "../firebase";
+import { auth, db, firebaseInitError } from "../firebase";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [authUser, setAuthUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(auth && !firebaseInitError));
 
   useEffect(() => {
+    if (!auth || !db || firebaseInitError) {
+      return;
+    }
+
     let unsubProfile = null;
+    const safetyTimer = setTimeout(() => {
+      setLoading(false);
+    }, 6000);
 
-    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (unsubProfile) {
-        unsubProfile();
-        unsubProfile = null;
-      }
+    const unsubAuth = onAuthStateChanged(
+      auth,
+      async (firebaseUser) => {
+        clearTimeout(safetyTimer);
+        if (unsubProfile) {
+          unsubProfile();
+          unsubProfile = null;
+        }
 
-      setAuthUser(firebaseUser);
+        setAuthUser(firebaseUser);
 
-      if (!firebaseUser) {
-        setUserProfile(null);
-        setLoading(false);
-        return;
-      }
+        if (!firebaseUser) {
+          setUserProfile(null);
+          setLoading(false);
+          return;
+        }
 
-      const userRef = doc(db, "users", firebaseUser.uid);
-      unsubProfile = onSnapshot(
-        userRef,
-        async (snap) => {
-          if (snap.exists()) {
-            setUserProfile({ id: snap.id, ...snap.data() });
-            setLoading(false);
-          } else {
-            // Auto-create profile if user was created directly in Firebase Console
-            let assignedRole = "staff";
-            try {
-              const existingUsers = await getDocs(query(collection(db, "users"), limit(1)));
-              if (existingUsers.empty) assignedRole = "admin";
-            } catch {
-              // Fallback to staff if query is restricted
+        const userRef = doc(db, "users", firebaseUser.uid);
+        unsubProfile = onSnapshot(
+          userRef,
+          async (snap) => {
+            if (snap.exists()) {
+              setUserProfile({ id: snap.id, ...snap.data() });
+              setLoading(false);
+            } else {
+              // Auto-create profile if user was created directly in Firebase Console
+              let assignedRole = "staff";
+              try {
+                const existingUsers = await getDocs(query(collection(db, "users"), limit(1)));
+                if (existingUsers.empty) assignedRole = "admin";
+              } catch {
+                // Fallback to staff if query is restricted
+              }
+
+              const newProfile = {
+                uid: firebaseUser.uid,
+                email: firebaseUser.email || "",
+                displayName:
+                  firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "Team Member",
+                role: assignedRole,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+              try {
+                await setDoc(userRef, newProfile);
+              } catch {
+                setUserProfile(newProfile);
+                setLoading(false);
+              }
             }
-
-            const newProfile = {
+          },
+          () => {
+            setUserProfile({
               uid: firebaseUser.uid,
               email: firebaseUser.email || "",
-              displayName:
-                firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "Team Member",
-              role: assignedRole,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            };
-            try {
-              await setDoc(userRef, newProfile);
-            } catch {
-              setUserProfile(newProfile);
-              setLoading(false);
-            }
+              displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "User",
+              role: "admin",
+            });
+            setLoading(false);
           }
-        },
-        () => {
-          setUserProfile({
-            uid: firebaseUser.uid,
-            email: firebaseUser.email || "",
-            displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "User",
-            role: "admin",
-          });
-          setLoading(false);
-        }
-      );
-    });
+        );
+      },
+      () => {
+        clearTimeout(safetyTimer);
+        setAuthUser(null);
+        setUserProfile(null);
+        setLoading(false);
+      }
+    );
 
     return () => {
+      clearTimeout(safetyTimer);
       unsubAuth();
       if (unsubProfile) unsubProfile();
     };

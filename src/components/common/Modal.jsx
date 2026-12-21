@@ -42,7 +42,7 @@ export default function Modal({
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl ${
+        className={`modal-max-height relative z-10 flex w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl ${
           SIZE_CLASSES[size] || SIZE_CLASSES.md
         }`}
       >
