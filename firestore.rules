@@ -13,12 +13,11 @@ service cloud.firestore {
       return isSignedIn() && userDoc().data.role == 'admin';
     }
 
-    // Users collection: users can read directory (for team display/attribution);
-    // users can create their own profile (only as staff unless first user setup is done via admin),
-    // and admins can update roles.
+    // Users collection: signed-in users can read directory;
+    // ONLY Admins can create new user accounts or change user roles.
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isAdmin();
       allow update: if isSignedIn() && (isAdmin() || (request.auth.uid == userId && request.resource.data.role == resource.data.role));
       allow delete: if isAdmin();
     }

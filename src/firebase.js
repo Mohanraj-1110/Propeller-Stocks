@@ -1,4 +1,4 @@
-import { initializeApp } from "firebase/app";
+import { getApps, initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore, initializeFirestore } from "firebase/firestore";
 import { getAnalytics, isSupported } from "firebase/analytics";
@@ -61,6 +61,12 @@ try {
   }
 } catch (err) {
   firebaseInitError = err;
+}
+
+export function getSecondaryAuth() {
+  const existing = getApps().find((a) => a.name === "admin-user-creator");
+  const secondaryApp = existing || initializeApp(firebaseConfig, "admin-user-creator");
+  return getAuth(secondaryApp);
 }
 
 export { app, auth, db, analytics, firebaseInitError };

@@ -9,7 +9,12 @@ import {
   updateDoc,
   setDoc,
 } from "firebase/firestore";
-import { db } from "../firebase";
+import {
+  createUserWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from "firebase/auth";
+import { db, getSecondaryAuth } from "../firebase";
 import { toJsDate } from "../utils/formatters";
 
 function generateTxCode(prefix = "TX") {
@@ -745,6 +750,51 @@ export async function deleteSeller(sellerId) {
 // ==========================================
 // SETTINGS & USER ROLES
 // ==========================================
+
+export async function createTeamUserAccount({
+  displayName,
+  email,
+  password,
+  role = "staff",
+  adminUser,
+}) {
+  if (adminUser?.role !== "admin") {
+    throw new Error("Only Admins can create team accounts.");
+  }
+  if (!displayName?.trim()) throw new Error("Full name is required.");
+  if (!email?.trim()) throw new Error("Email address is required.");
+  if (!password || password.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  if (!["admin", "staff"].includes(role)) {
+    throw new Error("Invalid account role.");
+  }
+
+  const secondaryAuth = getSecondaryAuth();
+  const cleanName = displayName.trim();
+  const cleanEmail = email.trim();
+
+  const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, password);
+  try {
+    await updateProfile(cred.user, { displayName: cleanName });
+    await withFirestoreWriteTimeout(
+      setDoc(doc(db, "users", cred.user.uid), {
+        uid: cred.user.uid,
+        email: cred.user.email || cleanEmail,
+        displayName: cleanName,
+        role,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: adminUser?.uid || "",
+      }),
+      "Creating user account"
+    );
+  } finally {
+    await firebaseSignOut(secondaryAuth).catch(() => {});
+  }
+
+  return cred.user.uid;
+}
 
 export async function updateUserRole(targetUid, role) {
   if (!targetUid) throw new Error("Missing user ID.");

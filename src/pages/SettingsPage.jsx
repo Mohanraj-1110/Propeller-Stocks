@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ShieldCheck, Building2, Users, Sparkles, Check, Copy } from "lucide-react";
+import { ShieldCheck, Building2, Users, Sparkles, Check, Copy, UserPlus } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useInventory } from "../context/InventoryContext";
 import { useToast } from "../context/ToastContext";
+import CreateUserModal from "../components/modals/CreateUserModal";
 import {
   seedStarterInventory,
   updateAppSettings,
@@ -19,6 +20,7 @@ export default function SettingsPage() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [copiedRule, setCopiedRule] = useState(false);
+  const [createUserOpen, setCreateUserOpen] = useState(false);
 
   const companyName = companyNameDraft ?? (appSettings.companyName || "");
   const defaultMinStockLevel =
@@ -229,14 +231,27 @@ export default function SettingsPage() {
 
       {/* Team Role Management */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3.5 sm:px-6 sm:py-4">
-          <Users className="h-5 w-5 shrink-0 text-indigo-600" />
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">Team Members & Role Access</h3>
-            <p className="text-xs text-slate-500">
-              Admins can adjust stock, delete records, and manage user roles.
-            </p>
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:flex-row sm:items-center sm:px-6 sm:py-4">
+          <div className="flex items-center gap-2.5">
+            <Users className="h-5 w-5 shrink-0 text-indigo-600" />
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Team Members & Role Access</h3>
+              <p className="text-xs text-slate-500">
+                Only Admins can create new accounts, adjust stock, and manage user roles.
+              </p>
+            </div>
           </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setCreateUserOpen(true)}
+              className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 sm:min-h-9 sm:w-auto"
+            >
+              <UserPlus className="h-4 w-4" />
+              <span>Create Account</span>
+            </button>
+          )}
         </div>
 
         {/* Mobile Cards (< sm) */}
@@ -331,6 +346,10 @@ export default function SettingsPage() {
           </table>
         </div>
       </div>
+      <CreateUserModal
+        isOpen={createUserOpen}
+        onClose={() => setCreateUserOpen(false)}
+      />
     </div>
   );
 }

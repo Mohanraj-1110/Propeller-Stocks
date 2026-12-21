@@ -1,10 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import {
-  createUserWithEmailAndPassword,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
-  updateProfile,
 } from "firebase/auth";
 import {
   collection,
@@ -15,6 +13,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  where,
 } from "firebase/firestore";
 import { auth, db, firebaseInitError } from "../firebase";
 
@@ -60,13 +59,15 @@ export function AuthProvider({ children }) {
               setUserProfile({ id: snap.id, ...snap.data() });
               setLoading(false);
             } else {
-              // Auto-create profile if user was created directly in Firebase Console
+              // Fallback if an Admin user was created directly in Firebase Console Authentication
               let assignedRole = "staff";
               try {
-                const existingUsers = await getDocs(query(collection(db, "users"), limit(1)));
-                if (existingUsers.empty) assignedRole = "admin";
+                const existingAdmins = await getDocs(
+                  query(collection(db, "users"), where("role", "==", "admin"), limit(1))
+                );
+                if (existingAdmins.empty) assignedRole = "admin";
               } catch {
-                // Fallback to staff if query is restricted
+                // Restricted if rules block create
               }
 
               const newProfile = {
@@ -91,7 +92,7 @@ export function AuthProvider({ children }) {
               uid: firebaseUser.uid,
               email: firebaseUser.email || "",
               displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "User",
-              role: "admin",
+              role: "staff",
             });
             setLoading(false);
           }
@@ -114,33 +115,6 @@ export function AuthProvider({ children }) {
 
   async function login(email, password) {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    return cred.user;
-  }
-
-  async function register({ email, password, displayName, role }) {
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    const cleanName = displayName?.trim() || email.split("@")[0];
-    await updateProfile(cred.user, { displayName: cleanName });
-
-    let assignedRole = role;
-    if (!assignedRole) {
-      try {
-        const existingUsers = await getDocs(query(collection(db, "users"), limit(1)));
-        assignedRole = existingUsers.empty ? "admin" : "staff";
-      } catch {
-        assignedRole = "staff";
-      }
-    }
-
-    await setDoc(doc(db, "users", cred.user.uid), {
-      uid: cred.user.uid,
-      email: cred.user.email || email.trim(),
-      displayName: cleanName,
-      role: assignedRole,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
     return cred.user;
   }
 
@@ -168,7 +142,6 @@ export function AuthProvider({ children }) {
         isAdmin,
         loading,
         login,
-        register,
         logout,
       }}
     >
