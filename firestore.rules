@@ -9,50 +9,54 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
-    function isAdmin() {
-      return isSignedIn() && userDoc().data.role == 'admin';
+    function isActiveUser() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
-    // Users collection: signed-in users can read directory;
-    // ONLY Admins can create new user accounts or change user roles.
+    function isAdmin() {
+      return isActiveUser() && userDoc().data.role == 'admin';
+    }
+
+    // Users collection: active users can read directory;
+    // ONLY Admins can create, update roles, or delete user profiles.
     match /users/{userId} {
       allow read: if isSignedIn();
       allow create: if isAdmin();
-      allow update: if isSignedIn() && (isAdmin() || (request.auth.uid == userId && request.resource.data.role == resource.data.role));
+      allow update: if isActiveUser() && (isAdmin() || (request.auth.uid == userId && request.resource.data.role == resource.data.role));
       allow delete: if isAdmin();
     }
 
-    // Stock Items: any signed-in staff/admin can read, create, and update (never negative stock).
+    // Stock Items: active staff/admin can read, create, and update (never negative stock).
     // Only admins can delete stock items.
     match /stockItems/{itemId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn()
+      allow read: if isActiveUser();
+      allow create: if isActiveUser()
         && request.resource.data.currentStock is number
         && request.resource.data.currentStock >= 0;
-      allow update: if isSignedIn()
+      allow update: if isActiveUser()
         && request.resource.data.currentStock is number
         && request.resource.data.currentStock >= 0;
       allow delete: if isAdmin();
     }
 
-    // Product Combinations: signed-in users can read, create, update; admins can delete.
+    // Product Combinations: active users can read, create, update; admins can delete.
     match /productCombinations/{comboId} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn();
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser();
       allow delete: if isAdmin();
     }
 
-    // Sellers: signed-in users can read, create, update; admins can delete.
+    // Sellers: active users can read, create, update; admins can delete.
     match /sellers/{sellerId} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn();
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser();
       allow delete: if isAdmin();
     }
 
     // Immutable Stock Transactions Ledger: never allow update or delete!
     match /stockTransactions/{txId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn()
+      allow read: if isActiveUser();
+      allow create: if isActiveUser()
         && request.resource.data.quantity is number
         && request.resource.data.quantity > 0
         && request.resource.data.previousStock is number
@@ -64,7 +68,7 @@ service cloud.firestore {
 
     // App Settings
     match /appSettings/{docId} {
-      allow read: if isSignedIn();
+      allow read: if isActiveUser();
       allow write: if isAdmin();
     }
   }

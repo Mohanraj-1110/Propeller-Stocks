@@ -14,7 +14,7 @@ import {
   signOut as firebaseSignOut,
   updateProfile,
 } from "firebase/auth";
-import { db, getSecondaryAuth } from "../firebase";
+import { auth, db, getSecondaryAuth } from "../firebase";
 import { toJsDate } from "../utils/formatters";
 
 function generateTxCode(prefix = "TX") {
@@ -761,6 +761,9 @@ export async function createTeamUserAccount({
   if (adminUser?.role !== "admin") {
     throw new Error("Only Admins can create team accounts.");
   }
+  if (!auth?.currentUser) {
+    throw new Error("Your Admin session is not active. Please sign out and sign in again.");
+  }
   if (!displayName?.trim()) throw new Error("Full name is required.");
   if (!email?.trim()) throw new Error("Email address is required.");
   if (!password || password.length < 6) {
@@ -789,6 +792,15 @@ export async function createTeamUserAccount({
       }),
       "Creating user account"
     );
+  } catch (err) {
+    // Roll back the Auth user if writing the Firestore profile fails (e.g. rules not published)
+    await cred.user.delete().catch(() => {});
+    if (err?.code === "permission-denied") {
+      throw new Error(
+        "Firestore rejected creating the user profile (permission-denied). In Firebase Console -> Firestore Database -> Rules, ensure /users/{userId} has 'allow create: if isAdmin();' and click Publish."
+      );
+    }
+    throw err;
   } finally {
     await firebaseSignOut(secondaryAuth).catch(() => {});
   }
@@ -805,6 +817,20 @@ export async function updateUserRole(targetUid, role) {
       updatedAt: serverTimestamp(),
     }),
     "Updating user role"
+  );
+}
+
+export async function deleteUserProfile(targetUid, adminUser) {
+  if (adminUser?.role !== "admin") {
+    throw new Error("Only Admins can delete user profiles.");
+  }
+  if (!targetUid) throw new Error("Missing user ID.");
+  if (targetUid === adminUser?.uid) {
+    throw new Error("You cannot delete your own active Admin profile.");
+  }
+  await withFirestoreWriteTimeout(
+    deleteDoc(doc(db, "users", targetUid)),
+    "Deleting user profile"
   );
 }
 

@@ -1,5 +1,5 @@
 import { getApps, initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { getAuth, initializeAuth, inMemoryPersistence } from "firebase/auth";
 import { getFirestore, initializeFirestore } from "firebase/firestore";
 import { getAnalytics, isSupported } from "firebase/analytics";
 
@@ -66,7 +66,13 @@ try {
 export function getSecondaryAuth() {
   const existing = getApps().find((a) => a.name === "admin-user-creator");
   const secondaryApp = existing || initializeApp(firebaseConfig, "admin-user-creator");
-  return getAuth(secondaryApp);
+  try {
+    return initializeAuth(secondaryApp, {
+      persistence: inMemoryPersistence,
+    });
+  } catch {
+    return getAuth(secondaryApp);
+  }
 }
 
 export { app, auth, db, analytics, firebaseInitError };

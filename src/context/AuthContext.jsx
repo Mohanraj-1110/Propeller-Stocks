@@ -13,7 +13,6 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  where,
 } from "firebase/firestore";
 import { auth, db, firebaseInitError } from "../firebase";
 
@@ -22,6 +21,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [authUser, setAuthUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
+  const [authNotice, setAuthNotice] = useState("");
   const [loading, setLoading] = useState(() => Boolean(auth && !firebaseInitError));
 
   useEffect(() => {
@@ -43,9 +43,8 @@ export function AuthProvider({ children }) {
           unsubProfile = null;
         }
 
-        setAuthUser(firebaseUser);
-
         if (!firebaseUser) {
+          setAuthUser(null);
           setUserProfile(null);
           setLoading(false);
           return;
@@ -56,45 +55,58 @@ export function AuthProvider({ children }) {
           userRef,
           async (snap) => {
             if (snap.exists()) {
+              setAuthNotice("");
+              setAuthUser(firebaseUser);
               setUserProfile({ id: snap.id, ...snap.data() });
               setLoading(false);
             } else {
-              // Fallback if an Admin user was created directly in Firebase Console Authentication
-              let assignedRole = "staff";
+              // If users collection already has profiles, this user was deleted or unprovisioned -> revoke access
+              let isFirstBootstrap = false;
               try {
-                const existingAdmins = await getDocs(
-                  query(collection(db, "users"), where("role", "==", "admin"), limit(1))
+                const existingUsers = await getDocs(
+                  query(collection(db, "users"), limit(1))
                 );
-                if (existingAdmins.empty) assignedRole = "admin";
+                isFirstBootstrap = existingUsers.empty;
               } catch {
-                // Restricted if rules block create
+                isFirstBootstrap = false;
               }
 
-              const newProfile = {
-                uid: firebaseUser.uid,
-                email: firebaseUser.email || "",
-                displayName:
-                  firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "Team Member",
-                role: assignedRole,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              };
-              try {
-                await setDoc(userRef, newProfile);
-              } catch {
-                setUserProfile(newProfile);
-                setLoading(false);
+              if (isFirstBootstrap) {
+                const newProfile = {
+                  uid: firebaseUser.uid,
+                  email: firebaseUser.email || "",
+                  displayName:
+                    firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "Admin",
+                  role: "admin",
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                };
+                try {
+                  await setDoc(userRef, newProfile);
+                  setAuthUser(firebaseUser);
+                  setUserProfile(newProfile);
+                  setLoading(false);
+                  return;
+                } catch {
+                  // fall through to sign-out notice
+                }
               }
+
+              setAuthNotice(
+                "Your user profile has been removed or is not provisioned by an Admin."
+              );
+              setAuthUser(null);
+              setUserProfile(null);
+              setLoading(false);
+              signOut(auth).catch(() => {});
             }
           },
           () => {
-            setUserProfile({
-              uid: firebaseUser.uid,
-              email: firebaseUser.email || "",
-              displayName: firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "User",
-              role: "staff",
-            });
+            setAuthNotice("Unable to verify your workspace profile. Please contact an Admin.");
+            setAuthUser(null);
+            setUserProfile(null);
             setLoading(false);
+            signOut(auth).catch(() => {});
           }
         );
       },
@@ -114,11 +126,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   async function login(email, password) {
+    setAuthNotice("");
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     return cred.user;
   }
 
   async function logout() {
+    setAuthNotice("");
     await signOut(auth);
   }
 
@@ -139,6 +153,7 @@ export function AuthProvider({ children }) {
         user: combinedUser,
         authUser,
         userProfile,
+        authNotice,
         isAdmin,
         loading,
         login,
