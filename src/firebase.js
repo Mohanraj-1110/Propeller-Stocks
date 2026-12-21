@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { getFirestore, initializeFirestore } from "firebase/firestore";
 import { getAnalytics, isSupported } from "firebase/analytics";
 
 const firebaseConfig = {
@@ -40,7 +40,15 @@ let firebaseInitError = null;
 try {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
-  db = getFirestore(app);
+
+  // Force long-polling so mobile carriers / proxies never stall WebChannel writes
+  try {
+    db = initializeFirestore(app, {
+      experimentalForceLongPolling: true,
+    });
+  } catch {
+    db = getFirestore(app);
+  }
 
   if (typeof window !== "undefined" && firebaseConfig.measurementId) {
     isSupported()

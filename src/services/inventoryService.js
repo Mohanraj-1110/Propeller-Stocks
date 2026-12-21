@@ -26,6 +26,34 @@ function buildActorFields(user) {
   };
 }
 
+async function withFirestoreWriteTimeout(promise, actionName = "Save operation", timeoutMs = 15000) {
+  if (!db) {
+    throw new Error("Firestore is not initialized. Check your Firebase configuration.");
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error("You are currently offline. Please check your internet connection and try again.");
+  }
+
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(
+        new Error(
+          `${actionName} timed out after ${Math.round(
+            timeoutMs / 1000
+          )}s. Verify your internet connection and ensure Cloud Firestore Database is created with valid rules in Firebase Console.`
+        )
+      );
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
 // ==========================================
 // STOCK ITEMS CRUD
 // ==========================================
@@ -44,7 +72,6 @@ export async function createStockItem(data, user) {
     throw new Error("Minimum stock level cannot be negative.");
   }
 
-  const batch = writeBatch(db);
   const itemRef = doc(collection(db, "stockItems"));
 
   const payload = {
@@ -64,9 +91,9 @@ export async function createStockItem(data, user) {
     createdBy: user?.uid || "",
   };
 
-  batch.set(itemRef, payload);
-
   if (initialQty > 0) {
+    const batch = writeBatch(db);
+    batch.set(itemRef, payload);
     const txRef = doc(collection(db, "stockTransactions"));
     batch.set(txRef, {
       txCode: generateTxCode("IN"),
@@ -90,9 +117,11 @@ export async function createStockItem(data, user) {
       createdAt: serverTimestamp(),
       ...buildActorFields(user),
     });
+    await withFirestoreWriteTimeout(batch.commit(), "Adding product");
+  } else {
+    await withFirestoreWriteTimeout(setDoc(itemRef, payload), "Adding product");
   }
 
-  await batch.commit();
   return itemRef.id;
 }
 
@@ -109,24 +138,27 @@ export async function updateStockItem(itemId, data) {
   }
 
   const itemRef = doc(db, "stockItems", itemId);
-  await updateDoc(itemRef, {
-    name: data.name.trim(),
-    sku: data.sku.trim().toUpperCase(),
-    imageUrl: (data.imageUrl || "").trim(),
-    category: (data.category || "General").trim(),
-    minStockLevel: minLevel,
-    unit: (data.unit || "Pieces").trim(),
-    supplierId: data.supplierId || "",
-    supplierName: data.supplierName || "",
-    purchasePrice: Number.isNaN(price) ? 0 : price,
-    description: (data.description || "").trim(),
-    updatedAt: serverTimestamp(),
-  });
+  await withFirestoreWriteTimeout(
+    updateDoc(itemRef, {
+      name: data.name.trim(),
+      sku: data.sku.trim().toUpperCase(),
+      imageUrl: (data.imageUrl || "").trim(),
+      category: (data.category || "General").trim(),
+      minStockLevel: minLevel,
+      unit: (data.unit || "Pieces").trim(),
+      supplierId: data.supplierId || "",
+      supplierName: data.supplierName || "",
+      purchasePrice: Number.isNaN(price) ? 0 : price,
+      description: (data.description || "").trim(),
+      updatedAt: serverTimestamp(),
+    }),
+    "Updating product"
+  );
 }
 
 export async function deleteStockItem(itemId) {
   if (!itemId) throw new Error("Missing stock item ID.");
-  await deleteDoc(doc(db, "stockItems", itemId));
+  await withFirestoreWriteTimeout(deleteDoc(doc(db, "stockItems", itemId)), "Deleting product");
 }
 
 // ==========================================
@@ -151,55 +183,58 @@ export async function addIncomingStock({
 
   const parsedDate = toJsDate(transactionDate) || new Date();
 
-  await runTransaction(db, async (tx) => {
-    const itemRef = doc(db, "stockItems", stockItemId);
-    const itemSnap = await tx.get(itemRef);
-    if (!itemSnap.exists()) {
-      throw new Error("Selected stock item no longer exists.");
-    }
+  await withFirestoreWriteTimeout(
+    runTransaction(db, async (tx) => {
+      const itemRef = doc(db, "stockItems", stockItemId);
+      const itemSnap = await tx.get(itemRef);
+      if (!itemSnap.exists()) {
+        throw new Error("Selected stock item no longer exists.");
+      }
 
-    const itemData = itemSnap.data();
-    const previousStock = Number(itemData.currentStock || 0);
-    const updatedStock = previousStock + qty;
+      const itemData = itemSnap.data();
+      const previousStock = Number(itemData.currentStock || 0);
+      const updatedStock = previousStock + qty;
 
-    const itemUpdates = {
-      currentStock: updatedStock,
-      updatedAt: serverTimestamp(),
-    };
-    if (unitPrice > 0) {
-      itemUpdates.purchasePrice = unitPrice;
-    }
-    if (seller?.id) {
-      itemUpdates.supplierId = seller.id;
-      itemUpdates.supplierName = seller.name || seller.companyName || "";
-    }
+      const itemUpdates = {
+        currentStock: updatedStock,
+        updatedAt: serverTimestamp(),
+      };
+      if (unitPrice > 0) {
+        itemUpdates.purchasePrice = unitPrice;
+      }
+      if (seller?.id) {
+        itemUpdates.supplierId = seller.id;
+        itemUpdates.supplierName = seller.name || seller.companyName || "";
+      }
 
-    tx.update(itemRef, itemUpdates);
+      tx.update(itemRef, itemUpdates);
 
-    const txRef = doc(collection(db, "stockTransactions"));
-    tx.set(txRef, {
-      txCode: generateTxCode("IN"),
-      stockItemId,
-      productName: itemData.name,
-      productSku: itemData.sku,
-      unit: itemData.unit || "Pieces",
-      type: "IN",
-      quantity: qty,
-      previousStock,
-      updatedStock,
-      unitPrice,
-      totalAmount: unitPrice * qty,
-      sellerId: seller?.id || "",
-      sellerName: seller?.name || "",
-      sellerCompany: seller?.companyName || "",
-      relatedCombinationId: "",
-      relatedCombinationName: "",
-      reason: (notes || "").trim() || "Incoming stock purchase",
-      transactionDate: Timestamp.fromDate(parsedDate),
-      createdAt: serverTimestamp(),
-      ...buildActorFields(user),
-    });
-  });
+      const txRef = doc(collection(db, "stockTransactions"));
+      tx.set(txRef, {
+        txCode: generateTxCode("IN"),
+        stockItemId,
+        productName: itemData.name,
+        productSku: itemData.sku,
+        unit: itemData.unit || "Pieces",
+        type: "IN",
+        quantity: qty,
+        previousStock,
+        updatedStock,
+        unitPrice,
+        totalAmount: unitPrice * qty,
+        sellerId: seller?.id || "",
+        sellerName: seller?.name || "",
+        sellerCompany: seller?.companyName || "",
+        relatedCombinationId: "",
+        relatedCombinationName: "",
+        reason: (notes || "").trim() || "Incoming stock purchase",
+        transactionDate: Timestamp.fromDate(parsedDate),
+        createdAt: serverTimestamp(),
+        ...buildActorFields(user),
+      });
+    }),
+    "Incoming stock update"
+  );
 }
 
 export async function removeOutgoingStock({
@@ -222,51 +257,54 @@ export async function removeOutgoingStock({
 
   const parsedDate = toJsDate(transactionDate) || new Date();
 
-  await runTransaction(db, async (tx) => {
-    const itemRef = doc(db, "stockItems", stockItemId);
-    const itemSnap = await tx.get(itemRef);
-    if (!itemSnap.exists()) {
-      throw new Error("Selected stock item no longer exists.");
-    }
+  await withFirestoreWriteTimeout(
+    runTransaction(db, async (tx) => {
+      const itemRef = doc(db, "stockItems", stockItemId);
+      const itemSnap = await tx.get(itemRef);
+      if (!itemSnap.exists()) {
+        throw new Error("Selected stock item no longer exists.");
+      }
 
-    const itemData = itemSnap.data();
-    const previousStock = Number(itemData.currentStock || 0);
-    if (previousStock < qty) {
-      throw new Error(
-        `Insufficient stock for ${itemData.name}. Available: ${previousStock} ${itemData.unit || ""}, requested: ${qty}.`
-      );
-    }
+      const itemData = itemSnap.data();
+      const previousStock = Number(itemData.currentStock || 0);
+      if (previousStock < qty) {
+        throw new Error(
+          `Insufficient stock for ${itemData.name}. Available: ${previousStock} ${itemData.unit || ""}, requested: ${qty}.`
+        );
+      }
 
-    const updatedStock = previousStock - qty;
-    tx.update(itemRef, {
-      currentStock: updatedStock,
-      updatedAt: serverTimestamp(),
-    });
+      const updatedStock = previousStock - qty;
+      tx.update(itemRef, {
+        currentStock: updatedStock,
+        updatedAt: serverTimestamp(),
+      });
 
-    const txRef = doc(collection(db, "stockTransactions"));
-    tx.set(txRef, {
-      txCode: generateTxCode(operationType),
-      stockItemId,
-      productName: itemData.name,
-      productSku: itemData.sku,
-      unit: itemData.unit || "Pieces",
-      type: operationType,
-      quantity: qty,
-      previousStock,
-      updatedStock,
-      unitPrice: Number(itemData.purchasePrice || 0),
-      totalAmount: 0,
-      sellerId: "",
-      sellerName: "",
-      sellerCompany: "",
-      relatedCombinationId,
-      relatedCombinationName,
-      reason: reason.trim(),
-      transactionDate: Timestamp.fromDate(parsedDate),
-      createdAt: serverTimestamp(),
-      ...buildActorFields(user),
-    });
-  });
+      const txRef = doc(collection(db, "stockTransactions"));
+      tx.set(txRef, {
+        txCode: generateTxCode(operationType),
+        stockItemId,
+        productName: itemData.name,
+        productSku: itemData.sku,
+        unit: itemData.unit || "Pieces",
+        type: operationType,
+        quantity: qty,
+        previousStock,
+        updatedStock,
+        unitPrice: Number(itemData.purchasePrice || 0),
+        totalAmount: 0,
+        sellerId: "",
+        sellerName: "",
+        sellerCompany: "",
+        relatedCombinationId,
+        relatedCombinationName,
+        reason: reason.trim(),
+        transactionDate: Timestamp.fromDate(parsedDate),
+        createdAt: serverTimestamp(),
+        ...buildActorFields(user),
+      });
+    }),
+    "Stock deduction"
+  );
 }
 
 export async function adjustStock({
@@ -289,53 +327,56 @@ export async function adjustStock({
 
   const parsedDate = toJsDate(transactionDate) || new Date();
 
-  await runTransaction(db, async (tx) => {
-    const itemRef = doc(db, "stockItems", stockItemId);
-    const itemSnap = await tx.get(itemRef);
-    if (!itemSnap.exists()) {
-      throw new Error("Selected stock item no longer exists.");
-    }
+  await withFirestoreWriteTimeout(
+    runTransaction(db, async (tx) => {
+      const itemRef = doc(db, "stockItems", stockItemId);
+      const itemSnap = await tx.get(itemRef);
+      if (!itemSnap.exists()) {
+        throw new Error("Selected stock item no longer exists.");
+      }
 
-    const itemData = itemSnap.data();
-    const previousStock = Number(itemData.currentStock || 0);
-    const updatedStock = direction === "increase" ? previousStock + qty : previousStock - qty;
+      const itemData = itemSnap.data();
+      const previousStock = Number(itemData.currentStock || 0);
+      const updatedStock = direction === "increase" ? previousStock + qty : previousStock - qty;
 
-    if (updatedStock < 0) {
-      throw new Error(
-        `Adjustment would result in negative stock (${updatedStock}). Available stock is ${previousStock}.`
-      );
-    }
+      if (updatedStock < 0) {
+        throw new Error(
+          `Adjustment would result in negative stock (${updatedStock}). Available stock is ${previousStock}.`
+        );
+      }
 
-    tx.update(itemRef, {
-      currentStock: updatedStock,
-      updatedAt: serverTimestamp(),
-    });
+      tx.update(itemRef, {
+        currentStock: updatedStock,
+        updatedAt: serverTimestamp(),
+      });
 
-    const txRef = doc(collection(db, "stockTransactions"));
-    tx.set(txRef, {
-      txCode: generateTxCode("ADJ"),
-      stockItemId,
-      productName: itemData.name,
-      productSku: itemData.sku,
-      unit: itemData.unit || "Pieces",
-      type: "ADJUSTMENT",
-      adjustmentDirection: direction,
-      quantity: qty,
-      previousStock,
-      updatedStock,
-      unitPrice: Number(itemData.purchasePrice || 0),
-      totalAmount: 0,
-      sellerId: "",
-      sellerName: "",
-      sellerCompany: "",
-      relatedCombinationId: "",
-      relatedCombinationName: "",
-      reason: reason.trim(),
-      transactionDate: Timestamp.fromDate(parsedDate),
-      createdAt: serverTimestamp(),
-      ...buildActorFields(user),
-    });
-  });
+      const txRef = doc(collection(db, "stockTransactions"));
+      tx.set(txRef, {
+        txCode: generateTxCode("ADJ"),
+        stockItemId,
+        productName: itemData.name,
+        productSku: itemData.sku,
+        unit: itemData.unit || "Pieces",
+        type: "ADJUSTMENT",
+        adjustmentDirection: direction,
+        quantity: qty,
+        previousStock,
+        updatedStock,
+        unitPrice: Number(itemData.purchasePrice || 0),
+        totalAmount: 0,
+        sellerId: "",
+        sellerName: "",
+        sellerCompany: "",
+        relatedCombinationId: "",
+        relatedCombinationName: "",
+        reason: reason.trim(),
+        transactionDate: Timestamp.fromDate(parsedDate),
+        createdAt: serverTimestamp(),
+        ...buildActorFields(user),
+      });
+    }),
+    "Stock adjustment"
+  );
 }
 
 // ==========================================
@@ -365,16 +406,19 @@ export async function createCombination(data, user) {
   });
 
   const comboRef = doc(collection(db, "productCombinations"));
-  await setDoc(comboRef, {
-    name: data.name.trim(),
-    category: (data.category || "Assembly").trim(),
-    imageUrl: (data.imageUrl || "").trim(),
-    description: (data.description || "").trim(),
-    components: normalizedComponents,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    createdBy: user?.uid || "",
-  });
+  await withFirestoreWriteTimeout(
+    setDoc(comboRef, {
+      name: data.name.trim(),
+      category: (data.category || "Assembly").trim(),
+      imageUrl: (data.imageUrl || "").trim(),
+      description: (data.description || "").trim(),
+      components: normalizedComponents,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: user?.uid || "",
+    }),
+    "Creating combination"
+  );
 
   return comboRef.id;
 }
@@ -402,19 +446,25 @@ export async function updateCombination(comboId, data) {
     };
   });
 
-  await updateDoc(doc(db, "productCombinations", comboId), {
-    name: data.name.trim(),
-    category: (data.category || "Assembly").trim(),
-    imageUrl: (data.imageUrl || "").trim(),
-    description: (data.description || "").trim(),
-    components: normalizedComponents,
-    updatedAt: serverTimestamp(),
-  });
+  await withFirestoreWriteTimeout(
+    updateDoc(doc(db, "productCombinations", comboId), {
+      name: data.name.trim(),
+      category: (data.category || "Assembly").trim(),
+      imageUrl: (data.imageUrl || "").trim(),
+      description: (data.description || "").trim(),
+      components: normalizedComponents,
+      updatedAt: serverTimestamp(),
+    }),
+    "Updating combination"
+  );
 }
 
 export async function deleteCombination(comboId) {
   if (!comboId) throw new Error("Missing combination ID.");
-  await deleteDoc(doc(db, "productCombinations", comboId));
+  await withFirestoreWriteTimeout(
+    deleteDoc(doc(db, "productCombinations", comboId)),
+    "Deleting combination"
+  );
 }
 
 /**
@@ -468,82 +518,85 @@ export async function assembleCombination({
   const parsedDate = toJsDate(transactionDate) || new Date();
   const assemblyBatchId = generateTxCode("ASM");
 
-  await runTransaction(db, async (tx) => {
-    // 1. Read all component stock docs first
-    const refsAndSnaps = await Promise.all(
-      demands.map(async (d) => {
-        const ref = doc(db, "stockItems", d.stockItemId);
-        const snap = await tx.get(ref);
-        return { demand: d, ref, snap };
-      })
-    );
+  await withFirestoreWriteTimeout(
+    runTransaction(db, async (tx) => {
+      // 1. Read all component stock docs first
+      const refsAndSnaps = await Promise.all(
+        demands.map(async (d) => {
+          const ref = doc(db, "stockItems", d.stockItemId);
+          const snap = await tx.get(ref);
+          return { demand: d, ref, snap };
+        })
+      );
 
-    // 2. Verify existence and sufficient stock for every component
-    const shortages = [];
-    const preparedUpdates = [];
+      // 2. Verify existence and sufficient stock for every component
+      const shortages = [];
+      const preparedUpdates = [];
 
-    for (const { demand, ref, snap } of refsAndSnaps) {
-      if (!snap.exists()) {
-        shortages.push(`${demand.componentName || demand.stockItemId} (missing from stock)`);
-        continue;
+      for (const { demand, ref, snap } of refsAndSnaps) {
+        if (!snap.exists()) {
+          shortages.push(`${demand.componentName || demand.stockItemId} (missing from stock)`);
+          continue;
+        }
+        const itemData = snap.data();
+        const previousStock = Number(itemData.currentStock || 0);
+        if (previousStock < demand.totalNeeded) {
+          shortages.push(
+            `${itemData.name}: need ${demand.totalNeeded}, available ${previousStock} ${itemData.unit || ""}`
+          );
+        } else {
+          preparedUpdates.push({
+            ref,
+            itemData,
+            demand,
+            previousStock,
+            updatedStock: previousStock - demand.totalNeeded,
+          });
+        }
       }
-      const itemData = snap.data();
-      const previousStock = Number(itemData.currentStock || 0);
-      if (previousStock < demand.totalNeeded) {
-        shortages.push(
-          `${itemData.name}: need ${demand.totalNeeded}, available ${previousStock} ${itemData.unit || ""}`
-        );
-      } else {
-        preparedUpdates.push({
-          ref,
-          itemData,
-          demand,
-          previousStock,
-          updatedStock: previousStock - demand.totalNeeded,
+
+      if (shortages.length > 0) {
+        throw new Error(`Insufficient stock to build ${units} × ${combination.name}: ${shortages.join("; ")}`);
+      }
+
+      // 3. Apply all stock deductions and record linked transactions atomically
+      for (const entry of preparedUpdates) {
+        tx.update(entry.ref, {
+          currentStock: entry.updatedStock,
+          updatedAt: serverTimestamp(),
+        });
+
+        const txRef = doc(collection(db, "stockTransactions"));
+        tx.set(txRef, {
+          txCode: generateTxCode(transactionType),
+          assemblyBatchId,
+          stockItemId: entry.demand.stockItemId,
+          productName: entry.itemData.name,
+          productSku: entry.itemData.sku,
+          unit: entry.itemData.unit || "Pieces",
+          type: transactionType,
+          quantity: entry.demand.totalNeeded,
+          previousStock: entry.previousStock,
+          updatedStock: entry.updatedStock,
+          unitPrice: Number(entry.itemData.purchasePrice || 0),
+          totalAmount: 0,
+          sellerId: "",
+          sellerName: "",
+          sellerCompany: "",
+          relatedCombinationId: combination.id,
+          relatedCombinationName: combination.name,
+          unitsAssembled: units,
+          reason:
+            (notes || "").trim() ||
+            `Assembled ${units} × ${combination.name} (${entry.demand.quantityPerUnit} per unit)`,
+          transactionDate: Timestamp.fromDate(parsedDate),
+          createdAt: serverTimestamp(),
+          ...buildActorFields(user),
         });
       }
-    }
-
-    if (shortages.length > 0) {
-      throw new Error(`Insufficient stock to build ${units} × ${combination.name}: ${shortages.join("; ")}`);
-    }
-
-    // 3. Apply all stock deductions and record linked transactions atomically
-    for (const entry of preparedUpdates) {
-      tx.update(entry.ref, {
-        currentStock: entry.updatedStock,
-        updatedAt: serverTimestamp(),
-      });
-
-      const txRef = doc(collection(db, "stockTransactions"));
-      tx.set(txRef, {
-        txCode: generateTxCode(transactionType),
-        assemblyBatchId,
-        stockItemId: entry.demand.stockItemId,
-        productName: entry.itemData.name,
-        productSku: entry.itemData.sku,
-        unit: entry.itemData.unit || "Pieces",
-        type: transactionType,
-        quantity: entry.demand.totalNeeded,
-        previousStock: entry.previousStock,
-        updatedStock: entry.updatedStock,
-        unitPrice: Number(entry.itemData.purchasePrice || 0),
-        totalAmount: 0,
-        sellerId: "",
-        sellerName: "",
-        sellerCompany: "",
-        relatedCombinationId: combination.id,
-        relatedCombinationName: combination.name,
-        unitsAssembled: units,
-        reason:
-          (notes || "").trim() ||
-          `Assembled ${units} × ${combination.name} (${entry.demand.quantityPerUnit} per unit)`,
-        transactionDate: Timestamp.fromDate(parsedDate),
-        createdAt: serverTimestamp(),
-        ...buildActorFields(user),
-      });
-    }
-  });
+    }),
+    "Product assembly"
+  );
 
   return assemblyBatchId;
 }
@@ -557,18 +610,21 @@ export async function createSeller(data, user) {
   if (!data.contactNumber?.trim()) throw new Error("Contact number is required.");
 
   const sellerRef = doc(collection(db, "sellers"));
-  await setDoc(sellerRef, {
-    name: data.name.trim(),
-    companyName: (data.companyName || "").trim(),
-    contactNumber: data.contactNumber.trim(),
-    email: (data.email || "").trim(),
-    address: (data.address || "").trim(),
-    gstNumber: (data.gstNumber || "").trim().toUpperCase(),
-    notes: (data.notes || "").trim(),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    createdBy: user?.uid || "",
-  });
+  await withFirestoreWriteTimeout(
+    setDoc(sellerRef, {
+      name: data.name.trim(),
+      companyName: (data.companyName || "").trim(),
+      contactNumber: data.contactNumber.trim(),
+      email: (data.email || "").trim(),
+      address: (data.address || "").trim(),
+      gstNumber: (data.gstNumber || "").trim().toUpperCase(),
+      notes: (data.notes || "").trim(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: user?.uid || "",
+    }),
+    "Adding seller"
+  );
 
   return sellerRef.id;
 }
@@ -578,21 +634,24 @@ export async function updateSeller(sellerId, data) {
   if (!data.name?.trim()) throw new Error("Seller name is required.");
   if (!data.contactNumber?.trim()) throw new Error("Contact number is required.");
 
-  await updateDoc(doc(db, "sellers", sellerId), {
-    name: data.name.trim(),
-    companyName: (data.companyName || "").trim(),
-    contactNumber: data.contactNumber.trim(),
-    email: (data.email || "").trim(),
-    address: (data.address || "").trim(),
-    gstNumber: (data.gstNumber || "").trim().toUpperCase(),
-    notes: (data.notes || "").trim(),
-    updatedAt: serverTimestamp(),
-  });
+  await withFirestoreWriteTimeout(
+    updateDoc(doc(db, "sellers", sellerId), {
+      name: data.name.trim(),
+      companyName: (data.companyName || "").trim(),
+      contactNumber: data.contactNumber.trim(),
+      email: (data.email || "").trim(),
+      address: (data.address || "").trim(),
+      gstNumber: (data.gstNumber || "").trim().toUpperCase(),
+      notes: (data.notes || "").trim(),
+      updatedAt: serverTimestamp(),
+    }),
+    "Updating seller"
+  );
 }
 
 export async function deleteSeller(sellerId) {
   if (!sellerId) throw new Error("Missing seller ID.");
-  await deleteDoc(doc(db, "sellers", sellerId));
+  await withFirestoreWriteTimeout(deleteDoc(doc(db, "sellers", sellerId)), "Deleting seller");
 }
 
 // ==========================================
@@ -602,22 +661,28 @@ export async function deleteSeller(sellerId) {
 export async function updateUserRole(targetUid, role) {
   if (!targetUid) throw new Error("Missing user ID.");
   if (!["admin", "staff"].includes(role)) throw new Error("Invalid role.");
-  await updateDoc(doc(db, "users", targetUid), {
-    role,
-    updatedAt: serverTimestamp(),
-  });
+  await withFirestoreWriteTimeout(
+    updateDoc(doc(db, "users", targetUid), {
+      role,
+      updatedAt: serverTimestamp(),
+    }),
+    "Updating user role"
+  );
 }
 
 export async function updateAppSettings(settings) {
-  await setDoc(
-    doc(db, "appSettings", "general"),
-    {
-      companyName: (settings.companyName || "Propeller Stock & Product Management").trim(),
-      defaultMinStockLevel: Number(settings.defaultMinStockLevel || 10),
-      currencySymbol: (settings.currencySymbol || "₹").trim(),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
+  await withFirestoreWriteTimeout(
+    setDoc(
+      doc(db, "appSettings", "general"),
+      {
+        companyName: (settings.companyName || "Propeller Stock & Product Management").trim(),
+        defaultMinStockLevel: Number(settings.defaultMinStockLevel || 10),
+        currencySymbol: (settings.currencySymbol || "₹").trim(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+    "Saving settings"
   );
 }
 
@@ -881,5 +946,5 @@ export async function seedStarterInventory(user) {
     createdBy: user?.uid || "",
   });
 
-  await batch.commit();
+  await withFirestoreWriteTimeout(batch.commit(), "Initializing starter inventory", 20000);
 }

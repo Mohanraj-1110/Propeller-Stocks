@@ -26,6 +26,11 @@ export function InventoryProvider({ children }) {
     if (!user || !db) return;
 
     const safetyTimer = setTimeout(() => {
+      if (!readyFlags.items || !readyFlags.combos || !readyFlags.sellers || !readyFlags.tx) {
+        setError(
+          "Could not connect to Cloud Firestore. Ensure Cloud Firestore Database is created in Firebase Console (stock-b0616) and your internet connection is active."
+        );
+      }
       setLoading(false);
     }, 8000);
 
